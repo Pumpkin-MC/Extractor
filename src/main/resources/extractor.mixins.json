@@ -7,7 +7,8 @@
     "ChunkStepMixin",
     "NoiseBasedChunkGeneratorMixin",
     "ChunkAccessBiomeCacheMixin",
-    "ClimateRTreeMixin"
+    "ClimateRTreeMixin",
+    "ServerStartedMixin"
   ],
   "injectors": {
     "defaultRequire": 1
