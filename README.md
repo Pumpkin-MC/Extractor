@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 ![Current version)](https://img.shields.io/badge/current_version-26.3-blue)
 
-Extractor is a Fabric mod that extracts Minecraft data (blocks, items, entities, etc.) into JSON files 
+Extractor starts the vanilla server jar with Mixins applied and extracts Minecraft data (blocks, items, entities, etc.) into JSON files 
 </div>
 
 ### Supported Extractors
@@ -48,8 +48,8 @@ Extractor is a Fabric mod that extracts Minecraft data (blocks, items, entities,
 ### Running
 
 1. Clone the repo
-2. run `./gradlew runServer` or alternatively `./gradle runClient` (Join World)
-3. See JSON Files in the new folder called `pumpkin_extractor_output`
+2. run `./gradlew extract` (downloads the server jar on first run)
+3. See JSON Files in `run/pumpkin_extractor_output`
 
 ### Porting 
 How to port to a new Minecraft version:

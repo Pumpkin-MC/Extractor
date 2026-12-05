@@ -3,13 +3,16 @@ package de.snowii.extractor.extractors
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.mojang.authlib.GameProfile
 import com.mojang.serialization.JsonOps
 import de.snowii.extractor.Extractor
-import net.fabricmc.fabric.api.entity.FakePlayer
 import net.minecraft.core.Holder
+import java.util.UUID
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import net.minecraft.server.MinecraftServer
+import net.minecraft.server.level.ClientInformation
+import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.damagesource.DamageSource
 import net.minecraft.world.entity.EntityAttachment
 import net.minecraft.world.entity.EntityAttachments
@@ -53,7 +56,7 @@ class Entities : Extractor.Extractor {
 
             // Ignore the spawn checks so peaceful difficulty doesn't drop the monsters.
             val entity = entityType.create(server.overworld(), EntitySpawnRequest(EntitySpawnReason.NATURAL, true))
-            val poseEntity = entity ?: if (entityType == EntityTypes.PLAYER) FakePlayer.get(server.overworld()) else null
+            val poseEntity = entity ?: if (entityType == EntityTypes.PLAYER) ServerPlayer(server, server.overworld(), GameProfile(UUID.randomUUID(), "extractor"), ClientInformation.createDefault()) else null
             poseEntity?.let(::poseDimensions)?.let { entityJson.add("poses", it) }
             if (entity != null) {
                 if (entity is LivingEntity) {
