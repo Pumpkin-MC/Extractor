@@ -42,6 +42,16 @@ class VillagerData : Extractor.Extractor {
                 secondaryPoi.add(BuiltInRegistries.BLOCK.getKey(block).toString())
             }
             profJson.add("secondary_poi", secondaryPoi)
+
+            val poiTypes = registryAccess.lookupOrThrow(Registries.POINT_OF_INTEREST_TYPE).listElements().toList()
+            val heldJobSite = JsonArray()
+            val acquirableJobSite = JsonArray()
+            for (poi in poiTypes) {
+                if (profession.heldJobSite().test(poi)) heldJobSite.add(poi.key().identifier().path)
+                if (profession.acquirableJobSite().test(poi)) acquirableJobSite.add(poi.key().identifier().path)
+            }
+            profJson.add("held_job_site", heldJobSite)
+            profJson.add("acquirable_job_site", acquirableJobSite)
             
             val workSound = profession.workSound()
             if (workSound != null) {

@@ -23,11 +23,11 @@ import net.minecraft.world.level.levelgen.densityfunction.op.BinaryFunction
 import net.minecraft.world.level.levelgen.densityfunction.op.BlendDensityFunction
 import net.minecraft.world.level.levelgen.densityfunction.op.CacheFunction
 import net.minecraft.world.level.levelgen.densityfunction.op.ClampFunction
-import net.minecraft.world.level.levelgen.densityfunction.op.InterpolatedFunction
 import net.minecraft.world.level.levelgen.densityfunction.op.LerpFunction
 import net.minecraft.world.level.levelgen.densityfunction.op.RangeChoiceFunction
 import net.minecraft.world.level.levelgen.densityfunction.op.SplineFunction
 import net.minecraft.world.level.levelgen.densityfunction.op.UnaryFunction
+import net.minecraft.world.level.levelgen.densityfunction.op.upscale.UpscaleFunction
 
 class DensityFunctions {
 
@@ -133,7 +133,7 @@ class DensityFunctions {
             obj.add("value", value)
             return obj
         }
-        if (function is InterpolatedFunction) {
+        if (function is UpscaleFunction) {
             obj.add("_class", JsonPrimitive("Wrapping"))
             val value = JsonObject()
             value.add("type", JsonPrimitive("Interpolated"))
@@ -325,8 +325,8 @@ class DensityFunctions {
         if (function is GradientFunction) {
             obj.add("_class", JsonPrimitive("YClampedGradient"))
             val value = JsonObject()
-            value.add("fromY", JsonPrimitive(function.fromCoordinate()))
-            value.add("toY", JsonPrimitive(function.toCoordinate()))
+            value.add("fromY", JsonPrimitive((function.fromCoordinate() as GradientFunction.Coordinate.Absolute).coordinate()))
+            value.add("toY", JsonPrimitive((function.toCoordinate() as GradientFunction.Coordinate.Absolute).coordinate()))
             value.add("fromValue", JsonPrimitive(function.fromValue()))
             value.add("toValue", JsonPrimitive(function.toValue()))
             obj.add("value", value)

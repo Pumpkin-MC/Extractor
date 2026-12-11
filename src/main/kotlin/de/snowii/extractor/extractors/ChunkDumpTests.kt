@@ -25,25 +25,28 @@ import net.minecraft.world.level.chunk.ChunkGeneratorStructureState
 import net.minecraft.world.level.levelgen.*
 import net.minecraft.world.level.levelgen.blending.Blender
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunction
-import net.minecraft.world.level.levelgen.densityfunction.DensityVolume
 import net.minecraft.world.level.levelgen.densityfunction.DfRewriteRule
-import net.minecraft.world.level.levelgen.densityfunction.SamplerContext
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunctions as McDensityFunctions
 import net.minecraft.world.level.levelgen.densityfunction.op.CacheFunction
-import net.minecraft.world.level.levelgen.densityfunction.op.InterpolatedFunction
+import net.minecraft.world.level.levelgen.densityfunction.op.upscale.UpscaleFunction
 import java.lang.reflect.Constructor
 import java.util.function.Predicate
 import kotlin.reflect.KFunction
 import kotlin.reflect.full.declaredFunctions
 import kotlin.system.exitProcess
 import net.minecraft.core.Holder
-import net.minecraft.core.QuartPos
 import net.minecraft.core.SectionPos
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.StructureManager
 import net.minecraft.world.level.WorldGenLevel
 import net.minecraft.world.level.biome.Biome
-import net.minecraft.world.level.biome.BiomeResolver
+import net.minecraft.world.level.biome.CachedChunkBiomeResolver
+import net.minecraft.world.level.biome.NoiseBiomeResolver
+import net.minecraft.world.level.chunk.CarvingMask
+import net.minecraft.world.level.chunk.PalettedContainerFactory
+import net.minecraft.world.level.levelgen.material.rule.BlockRule
+import net.minecraft.world.level.levelgen.material.rule.MaterialRule
+import net.minecraft.world.level.levelgen.material.rule.SequenceRule
 import net.minecraft.world.level.block.entity.BlockEntity
 import net.minecraft.world.level.chunk.ChunkAccess
 import net.minecraft.world.level.levelgen.structure.Structure
@@ -122,76 +125,31 @@ class ChunkDumpTests {
             return ctor5.newInstance(chunkPos, upgradeData, levelHeightAccessor, arg4Value, null) as ProtoChunk
         }
 
-        private fun populateNoise(
-            settings: NoiseGeneratorSettings,
-            chunkNoiseSampler: NoiseChunk,
-            shapeConfig: NoiseSettings,
-            chunk: ProtoChunk,
-            chunkGenerator: ChunkGenerator,
-            randomState: RandomState,
-            heightAccessor: LevelHeightAccessor,
-        ): ProtoChunk {
-            val heightmap = chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.OCEAN_FLOOR_WG)
-            val heightmap2 = chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.WORLD_SURFACE_WG)
-            val chunkPos = chunk.pos
-            val i = chunkPos.minBlockX
-            val j = chunkPos.minBlockZ
-            val aquiferSampler = chunkNoiseSampler.aquifer()
-            val samplers = chunkNoiseSampler.cachingSamplers()
-            val finalDensity = randomState.router().finalDensity()
-            val mutable = BlockPos.MutableBlockPos()
-            val k = 4
-            val l = 8
-            val m = 16 / k
-            val n = 16 / k
-
-            val cellHeight = shapeConfig.height() / l
-            val minimumCellY = Math.floorDiv(shapeConfig.minY(), l)
-
-            for (o in 0..<m) {
-                for (p in 0..<n) {
-                    var q = chunk.sectionsCount - 1
-                    var chunkSection = chunk.getSection(q)
-
-                    for (r in cellHeight - 1 downTo 0) {
-                        for (s in l - 1 downTo 0) {
-                            val t = (minimumCellY + r) * l + s
-                            val u = t and 15
-                            val v = chunk.getSectionIndex(t)
-                            if (q != v) {
-                                q = v
-                                chunkSection = chunk.getSection(v)
-                            }
-
-                            for (w in 0..<k) {
-                                val x = i + o * k + w
-                                val y = x and 15
-
-                                for (z in 0..<k) {
-                                    val aa = j + p * k + z
-                                    val ab = aa and 15
-                                    val density = samplers.sampleValue(finalDensity, x, t, aa).toDouble()
-                                    var blockState = aquiferSampler.computeSubstance(x, t, aa, density)
-                                    if (blockState == null) {
-                                        blockState = settings.defaultBlock()
-                                    }
-
-                                    if (!blockState.isAir) {
-                                        chunkSection.setBlockState(y, u, ab, blockState, false)
-                                        heightmap.update(y, t, ab, blockState)
-                                        heightmap2.update(y, t, ab, blockState)
-                                        if (aquiferSampler.shouldScheduleFluidUpdate() && !blockState.fluidState.isEmpty) {
-                                            mutable.set(y, t, ab); chunk.markPosForPostProcessing(mutable)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        private fun fallbackSolid(rule: MaterialRule): BlockState {
+            val resolved = if (rule is MaterialRule.HolderHolder) rule.holder().value() else rule
+            return when (resolved) {
+                is BlockRule -> resolved.resultState()
+                is SequenceRule -> fallbackSolid(resolved.sequence().last())
+                else -> throw IllegalStateException("No fallback solid block in ${resolved.javaClass.name}")
             }
+        }
 
-            return chunk
+        private fun buildTerrain(
+            config: RandomState,
+            settings: NoiseGeneratorSettings,
+            sampler: NoiseChunk,
+            chunk: ProtoChunk,
+            possibleBiomes: Set<Holder<Biome>>,
+            carvingMask: CarvingMask?,
+        ) {
+            ChunkTerrainBuilder(
+                config,
+                sampler.cachingSamplers(),
+                sampler.volumeWithBlocks(),
+                settings.materialRule().value(),
+                chunk,
+                possibleBiomes
+            ).fillChunk(chunk, sampler, carvingMask)
         }
 
         private fun dumpPopulateNoise(
@@ -229,10 +187,7 @@ class ChunkDumpTests {
                                     val aa = startZ + p * k + z
                                     val ab = aa and 15
                                     val density = samplers.sampleValue(finalDensity, x, t, aa).toDouble()
-                                    var blockState = aquiferSampler.computeSubstance(x, t, aa, density)
-                                    if (blockState == null) {
-                                        blockState = settings.defaultBlock()
-                                    }
+                                    val blockState = aquiferSampler.computeSubstance(x, t, aa, density) ?: fallbackSolid(settings.materialRule().value())
                                     val index = this.getIndex(config, y, t - config.minY(), ab)
                                     result[index] = Block.getId(blockState)
                                 }
@@ -247,7 +202,7 @@ class ChunkDumpTests {
         class WrapperRemoverVisitor(private val wrappersToKeep: Iterable<String>) : DfRewriteRule {
             override fun rewrite(densityFunction: DensityFunction): DensityFunction {
                 when (densityFunction) {
-                    is InterpolatedFunction -> {
+                    is UpscaleFunction -> {
                         val name = "Interpolated"
                         if (wrappersToKeep.contains(name)) {
                             return densityFunction.rewriteChildren(this)
@@ -279,7 +234,7 @@ class ChunkDumpTests {
         class WrapperValidateVisitor(private val wrappersToKeep: Iterable<String>) : DfRewriteRule {
             override fun rewrite(densityFunction: DensityFunction): DensityFunction {
                 when (densityFunction) {
-                    is InterpolatedFunction -> {
+                    is UpscaleFunction -> {
                         val name = "Interpolated"
                         if (wrappersToKeep.contains(name)) {
                             return densityFunction.rewriteChildren(this)
@@ -373,7 +328,7 @@ class ChunkDumpTests {
             val settings = ref.value()
 
             val noiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE)
-            val config = RandomState.create(noiseParams, seed, settings)
+            val config = RandomState.createForTesting(noiseParams, seed, settings)
 
             val chunkGenerator = serverLevel.chunkSource.generator
             val biomeSource = chunkGenerator.biomeSource
@@ -391,36 +346,15 @@ class ChunkDumpTests {
                 server
             )
 
-            val testSampler =
-                NoiseChunk(
-                    config,
-                    object : Beardifier(emptyList(), emptyList(), null) {
-                        override fun sampleValue(context: SamplerContext, x: Int, y: Int, z: Int): Float = 0.0f
-                    },
-                    settings,
-                    createFluidLevelSampler(settings),
-                    Blender.empty(),
-                    DensityVolume(16, chunk.height, 16, chunk.pos.minBlockX, chunk.minY, chunk.pos.minBlockZ)
-                )
+            val testSampler = BiomeDumpTests.createNoiseChunk(config, settings, chunk)
 
             val biomeNoiseSampler = createMultiNoiseSampler(config, testSampler)
             val biomeResolver = biomeSource.createResolver(biomeNoiseSampler)
-            chunk.fillBiomesFromNoise(biomeResolver)
+            chunk.fillNoiseBiomesFromNoise(PalettedContainerFactory.create(server.registryAccess()), biomeResolver)
+            chunk.fillBiomes(CachedChunkBiomeResolver(chunk, biomeResolver, BiomeManager.obfuscateSeed(seed)))
             chunk.persistedStatus = ChunkStatus.BIOMES
 
-            populateNoise(settings, testSampler, shape, chunk, chunkGenerator, config, levelHeightAccessor)
-
-            val biomeMixer = BiomeManager(biomeResolver, BiomeManager.obfuscateSeed(seed))
-            val heightContext = WorldGenerationContext(chunkGenerator, serverLevel)
-            config.surfaceSystem().buildSurface(
-                config,
-                biomeMixer,
-                heightContext,
-                chunk,
-                testSampler,
-                settings.materialRule().value(),
-                biomeSource.possibleBiomes()
-            )
+            buildTerrain(config, settings, testSampler, chunk, biomeSource.possibleBiomes(), null)
             chunk.persistedStatus = ChunkStatus.TERRAIN
 
             val result = IntArray(16 * 16 * chunk.height)
@@ -472,7 +406,7 @@ class ChunkDumpTests {
             val settings = ref.value()
 
             val noiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE)
-            val config = RandomState.create(noiseParams, seed, settings)
+            val config = RandomState.createForTesting(noiseParams, seed, settings)
 
             val chunkGenerator = serverLevel.chunkSource.generator as NoiseBasedChunkGenerator
             val biomeSource = chunkGenerator.biomeSource
@@ -490,49 +424,27 @@ class ChunkDumpTests {
                 server
             )
 
-            val testSampler =
-                NoiseChunk(
-                    config,
-                    object : Beardifier(emptyList(), emptyList(), null) {
-                        override fun sampleValue(context: SamplerContext, x: Int, y: Int, z: Int): Float = 0.0f
-                    },
-                    settings,
-                    createFluidLevelSampler(settings),
-                    Blender.empty(),
-                    DensityVolume(16, chunk.height, 16, chunk.pos.minBlockX, chunk.minY, chunk.pos.minBlockZ)
-                )
+            val testSampler = BiomeDumpTests.createNoiseChunk(config, settings, chunk)
 
             val biomeNoiseSampler = createMultiNoiseSampler(config, testSampler)
             val biomeResolver = biomeSource.createResolver(biomeNoiseSampler)
-            chunk.fillBiomesFromNoise(biomeResolver)
+            chunk.fillNoiseBiomesFromNoise(PalettedContainerFactory.create(server.registryAccess()), biomeResolver)
+            chunk.fillBiomes(CachedChunkBiomeResolver(chunk, biomeResolver, BiomeManager.obfuscateSeed(seed)))
             chunk.persistedStatus = ChunkStatus.BIOMES
 
-            populateNoise(settings, testSampler, shape, chunk, chunkGenerator, config, levelHeightAccessor)
-
-            val biomeMixer = BiomeManager(biomeResolver, BiomeManager.obfuscateSeed(seed))
-            val heightContext = WorldGenerationContext(chunkGenerator, serverLevel)
-            config.surfaceSystem().buildSurface(
-                config,
-                biomeMixer,
-                heightContext,
-                chunk,
-                testSampler,
-                settings.materialRule().value(),
-                biomeSource.possibleBiomes()
-            )
-
-            val generateCarversMethod = chunkGenerator.javaClass.declaredMethods.first { it.name == "generateCarvers" }
+            val generateCarversMethod = chunkGenerator.javaClass.declaredMethods.first { it.name == "generateCarvingMask" }
             generateCarversMethod.isAccessible = true
-            generateCarversMethod.invoke(
+            val carvingMask = generateCarversMethod.invoke(
                 chunkGenerator,
                 chunk,
                 Blender.empty(),
-                testSampler,
                 config,
-                biomeMixer,
                 null,
-                settings.materialRule().value()
-            )
+                biomeResolver,
+                chunk.heightAccessorForGeneration,
+                config.verticalAnchors()
+            ) as CarvingMask
+            buildTerrain(config, settings, testSampler, chunk, biomeSource.possibleBiomes(), carvingMask)
 
             val result = IntArray(16 * 16 * chunk.height)
             for (x in 0..15) {
@@ -585,7 +497,7 @@ class ChunkDumpTests {
             val settings = ref.value()
 
             val noiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE)
-            val config = RandomState.create(noiseParams, seed, settings)
+            val config = RandomState.createForTesting(noiseParams, seed, settings)
 
             removeWrappers(config, this.allowedWrappers)
             mapRouter(config.router(), WrapperValidateVisitor(this.allowedWrappers))
@@ -604,17 +516,7 @@ class ChunkDumpTests {
                 server
             )
 
-            val testSampler =
-                NoiseChunk(
-                    config,
-                    object : Beardifier(emptyList(), emptyList(), null) {
-                        override fun sampleValue(context: SamplerContext, x: Int, y: Int, z: Int): Float = 0.0f
-                    },
-                    settings,
-                    createFluidLevelSampler(settings),
-                    Blender.empty(),
-                    DensityVolume(16, chunk.height, 16, chunk.pos.minBlockX, chunk.minY, chunk.pos.minBlockZ)
-                )
+            val testSampler = BiomeDumpTests.createNoiseChunk(config, settings, chunk)
 
             val data = dumpPopulateNoise(
                 chunkPos.minBlockX,
@@ -665,7 +567,7 @@ class ChunkDumpTests {
             val settings = ref.value()
 
             val noiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE)
-            val config = RandomState.create(noiseParams, seed, settings)
+            val config = RandomState.createForTesting(noiseParams, seed, settings)
 
             removeWrappers(config, this.allowedWrappers)
             mapRouter(config.router(), WrapperValidateVisitor(this.allowedWrappers))
@@ -687,17 +589,7 @@ class ChunkDumpTests {
                         server
                     )
 
-                    val testSampler =
-                        NoiseChunk(
-                            config,
-                            object : Beardifier(emptyList(), emptyList(), null) {
-                                override fun sampleValue(context: SamplerContext, x: Int, y: Int, z: Int): Float = 0.0f
-                            },
-                            settings,
-                            createFluidLevelSampler(settings),
-                            Blender.empty(),
-                            DensityVolume(16, chunk.height, 16, chunk.pos.minBlockX, chunk.minY, chunk.pos.minBlockZ)
-                        )
+                    val testSampler = BiomeDumpTests.createNoiseChunk(config, settings, chunk)
 
                     val data = dumpPopulateNoise(
                         chunkPos.minBlockX,
@@ -754,7 +646,7 @@ class ChunkDumpTests {
             val settings = ref.value()
 
             val noiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE)
-            val config = RandomState.create(noiseParams, seed, settings)
+            val config = RandomState.createForTesting(noiseParams, seed, settings)
 
             val chunkGenerator = serverLevel.chunkSource.generator
             val biomeSource = chunkGenerator.biomeSource
@@ -775,37 +667,16 @@ class ChunkDumpTests {
                         server
                     )
 
-                    val testSampler =
-                        NoiseChunk(
-                            config,
-                            object : Beardifier(emptyList(), emptyList(), null) {
-                                override fun sampleValue(context: SamplerContext, x: Int, y: Int, z: Int): Float = 0.0f
-                            },
-                            settings,
-                            createFluidLevelSampler(settings),
-                            Blender.empty(),
-                            DensityVolume(16, chunk.height, 16, chunk.pos.minBlockX, chunk.minY, chunk.pos.minBlockZ)
-                        )
+                    val testSampler = BiomeDumpTests.createNoiseChunk(config, settings, chunk)
 
                     val biomeNoiseSampler = createMultiNoiseSampler(config, testSampler)
                     val biomeResolver = biomeSource.createResolver(biomeNoiseSampler)
-                    chunk.fillBiomesFromNoise(biomeResolver)
+                    chunk.fillNoiseBiomesFromNoise(PalettedContainerFactory.create(server.registryAccess()), biomeResolver)
+                    chunk.fillBiomes(CachedChunkBiomeResolver(chunk, biomeResolver, BiomeManager.obfuscateSeed(seed)))
                     chunk.persistedStatus = ChunkStatus.BIOMES
 
-                    populateNoise(settings, testSampler, shape, chunk, chunkGenerator, config, levelHeightAccessor)
+                    buildTerrain(config, settings, testSampler, chunk, biomeSource.possibleBiomes(), null)
                     chunk.persistedStatus = ChunkStatus.TERRAIN
-
-                    val biomeMixer = BiomeManager(biomeResolver, BiomeManager.obfuscateSeed(seed))
-                    val heightContext = WorldGenerationContext(chunkGenerator, serverLevel)
-                    config.surfaceSystem().buildSurface(
-                        config,
-                        biomeMixer,
-                        heightContext,
-                        chunk,
-                        testSampler,
-                        settings.materialRule().value(),
-                        biomeSource.possibleBiomes()
-                    )
                     chunk.persistedStatus = ChunkStatus.TERRAIN
 
                     val result = IntArray(16 * 16 * chunk.height)
@@ -864,7 +735,7 @@ class ChunkDumpTests {
             val settings = ref.value()
 
             val noiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE)
-            val config = RandomState.create(noiseParams, seed, settings)
+            val config = RandomState.createForTesting(noiseParams, seed, settings)
 
             val chunkGenerator = serverLevel.chunkSource.generator as NoiseBasedChunkGenerator
             val biomeSource = chunkGenerator.biomeSource
@@ -875,7 +746,7 @@ class ChunkDumpTests {
                 chunkGenerator.genDepth
             )
 
-            val generateCarversMethod = chunkGenerator.javaClass.declaredMethods.first { it.name == "generateCarvers" }
+            val generateCarversMethod = chunkGenerator.javaClass.declaredMethods.first { it.name == "generateCarvingMask" }
             generateCarversMethod.isAccessible = true
 
             for (cx in startChunkX until (startChunkX + sizeX)) {
@@ -888,48 +759,26 @@ class ChunkDumpTests {
                         server
                     )
 
-                    val testSampler =
-                        NoiseChunk(
-                            config,
-                            object : Beardifier(emptyList(), emptyList(), null) {
-                                override fun sampleValue(context: SamplerContext, x: Int, y: Int, z: Int): Float = 0.0f
-                            },
-                            settings,
-                            createFluidLevelSampler(settings),
-                            Blender.empty(),
-                            DensityVolume(16, chunk.height, 16, chunk.pos.minBlockX, chunk.minY, chunk.pos.minBlockZ)
-                        )
+                    val testSampler = BiomeDumpTests.createNoiseChunk(config, settings, chunk)
 
                     val biomeNoiseSampler = createMultiNoiseSampler(config, testSampler)
                     val biomeResolver = biomeSource.createResolver(biomeNoiseSampler)
-                    chunk.fillBiomesFromNoise(biomeResolver)
+                    chunk.fillNoiseBiomesFromNoise(PalettedContainerFactory.create(server.registryAccess()), biomeResolver)
+                    chunk.fillBiomes(CachedChunkBiomeResolver(chunk, biomeResolver, BiomeManager.obfuscateSeed(seed)))
                     chunk.persistedStatus = ChunkStatus.BIOMES
 
-                    populateNoise(settings, testSampler, shape, chunk, chunkGenerator, config, levelHeightAccessor)
-                    chunk.persistedStatus = ChunkStatus.TERRAIN
-
-                    val biomeMixer = BiomeManager(biomeResolver, BiomeManager.obfuscateSeed(seed))
-                    val heightContext = WorldGenerationContext(chunkGenerator, serverLevel)
-                    config.surfaceSystem().buildSurface(
-                        config,
-                        biomeMixer,
-                        heightContext,
-                        chunk,
-                        testSampler,
-                        settings.materialRule().value(),
-                        biomeSource.possibleBiomes()
-                    )
-
-                    generateCarversMethod.invoke(
+                    val carvingMask = generateCarversMethod.invoke(
                         chunkGenerator,
                         chunk,
                         Blender.empty(),
-                        testSampler,
                         config,
-                        biomeMixer,
                         null,
-                        settings.materialRule().value()
-                    )
+                        biomeResolver,
+                        chunk.heightAccessorForGeneration,
+                        config.verticalAnchors()
+                    ) as CarvingMask
+                    buildTerrain(config, settings, testSampler, chunk, biomeSource.possibleBiomes(), carvingMask)
+                    chunk.persistedStatus = ChunkStatus.TERRAIN
 
                     val result = IntArray(16 * 16 * chunk.height)
                     for (x in 0..15) {
@@ -961,14 +810,12 @@ class ChunkDumpTests {
         private val delegate: ServerLevel,
         private val chunks: Map<ChunkPos, ProtoChunk>,
         private val worldSeed: Long
-    ) : WorldGenLevel by delegate, BiomeResolver {
-        private val internalBiomeManager by lazy { BiomeManager(this, BiomeManager.obfuscateSeed(worldSeed)) }
+    ) : WorldGenLevel by delegate {
         private val blockTicksAccess = WorldGenTickAccess<Block> { pos -> getChunk(pos).blockTicks }
         private val fluidTicksAccess = WorldGenTickAccess<Fluid> { pos -> getChunk(pos).fluidTicks }
 
         override fun getSeed(): Long = worldSeed
         override fun getLevel(): ServerLevel = delegate
-        override fun getBiomeManager(): BiomeManager = internalBiomeManager
         override fun getBlockTicks(): LevelTickAccess<Block> = blockTicksAccess
         override fun getFluidTicks(): LevelTickAccess<Fluid> = fluidTicksAccess
 
@@ -1023,15 +870,22 @@ class ChunkDumpTests {
             return BlockPos(pos.x, getHeight(type, pos.x, pos.z), pos.z)
         }
 
-        override fun getBiome(pos: BlockPos): Holder<Biome> {
-            return biomeManager.getBiome(pos)
+        override fun anyHeightMatches(
+            type: Heightmap.Types, minX: Int, minZ: Int, maxX: Int, maxZ: Int, requiredMinY: Int, requiredMaxY: Int
+        ): Boolean {
+            for (x in minX..maxX) {
+                for (z in minZ..maxZ) {
+                    if (getHeight(type, x, z) in requiredMinY..requiredMaxY) return true
+                }
+            }
+            return false
         }
 
-        override fun getNoiseBiome(x: Int, y: Int, z: Int): Holder<Biome> {
-            val cx = QuartPos.toSection(x)
-            val cz = QuartPos.toSection(z)
+        override fun getBiome(x: Int, y: Int, z: Int): Holder<Biome> {
+            val cx = SectionPos.blockToSectionCoord(x)
+            val cz = SectionPos.blockToSectionCoord(z)
             val chunk = chunks[ChunkPos(cx, cz)]
-            return chunk?.getNoiseBiome(x, y, z) ?: delegate.getNoiseBiome(x, y, z)
+            return chunk?.getBiome(x, y, z) ?: delegate.getUncachedBiome(x, y, z)
         }
 
         override fun getBlockEntity(pos: BlockPos): BlockEntity? {
@@ -1077,7 +931,7 @@ class ChunkDumpTests {
             val settings = ref.value()
 
             val noiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE)
-            val config = RandomState.create(noiseParams, seed, settings)
+            val config = RandomState.createForTesting(noiseParams, seed, settings)
 
             val chunkGenerator = serverLevel.chunkSource.generator as NoiseBasedChunkGenerator
             val biomeSource = chunkGenerator.biomeSource
@@ -1088,7 +942,7 @@ class ChunkDumpTests {
                 chunkGenerator.genDepth
             )
 
-            val generateCarversMethod = chunkGenerator.javaClass.declaredMethods.first { it.name == "generateCarvers" }
+            val generateCarversMethod = chunkGenerator.javaClass.declaredMethods.first { it.name == "generateCarvingMask" }
             generateCarversMethod.isAccessible = true
 
             val margin = 1
@@ -1109,48 +963,26 @@ class ChunkDumpTests {
                         server
                     )
 
-                    val testSampler =
-                        NoiseChunk(
-                            config,
-                            object : Beardifier(emptyList(), emptyList(), null) {
-                                override fun sampleValue(context: SamplerContext, x: Int, y: Int, z: Int): Float = 0.0f
-                            },
-                            settings,
-                            createFluidLevelSampler(settings),
-                            Blender.empty(),
-                            DensityVolume(16, chunk.height, 16, chunk.pos.minBlockX, chunk.minY, chunk.pos.minBlockZ)
-                        )
+                    val testSampler = BiomeDumpTests.createNoiseChunk(config, settings, chunk)
 
                     val biomeNoiseSampler = createMultiNoiseSampler(config, testSampler)
                     val biomeResolver = biomeSource.createResolver(biomeNoiseSampler)
-                    chunk.fillBiomesFromNoise(biomeResolver)
+                    chunk.fillNoiseBiomesFromNoise(PalettedContainerFactory.create(server.registryAccess()), biomeResolver)
+                    chunk.fillBiomes(CachedChunkBiomeResolver(chunk, biomeResolver, BiomeManager.obfuscateSeed(seed)))
                     chunk.persistedStatus = ChunkStatus.BIOMES
 
-                    populateNoise(settings, testSampler, shape, chunk, chunkGenerator, config, levelHeightAccessor)
-                    chunk.persistedStatus = ChunkStatus.TERRAIN
-
-                    val biomeMixer = BiomeManager(biomeResolver, BiomeManager.obfuscateSeed(seed))
-                    val heightContext = WorldGenerationContext(chunkGenerator, serverLevel)
-                    config.surfaceSystem().buildSurface(
-                        config,
-                        biomeMixer,
-                        heightContext,
-                        chunk,
-                        testSampler,
-                        settings.materialRule().value(),
-                        biomeSource.possibleBiomes()
-                    )
-
-                    generateCarversMethod.invoke(
+                    val carvingMask = generateCarversMethod.invoke(
                         chunkGenerator,
                         chunk,
                         Blender.empty(),
-                        testSampler,
                         config,
-                        biomeMixer,
                         null,
-                        settings.materialRule().value()
-                    )
+                        biomeResolver,
+                        chunk.heightAccessorForGeneration,
+                        config.verticalAnchors()
+                    ) as CarvingMask
+                    buildTerrain(config, settings, testSampler, chunk, biomeSource.possibleBiomes(), carvingMask)
+                    chunk.persistedStatus = ChunkStatus.TERRAIN
 
                     Heightmap.primeHeightmaps(chunk, ChunkStatus.FINAL_HEIGHTMAPS)
                     chunkMap[chunkPos] = chunk
@@ -1243,7 +1075,7 @@ class ChunkDumpTests {
             val ref = server.registryAccess().lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(dimKey)
             val settings = ref.value()
             val noiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE)
-            val config = RandomState.create(noiseParams, seed, settings)
+            val config = RandomState.createForTesting(noiseParams, seed, settings)
             val structureSets = server.registryAccess().lookupOrThrow(Registries.STRUCTURE_SET)
             val generatorState = ChunkGeneratorStructureState.createForNormal(
                 config,
@@ -1302,7 +1134,7 @@ class ChunkDumpTests {
 
                     val startsArr = JsonArray()
                     for ((struct, start) in chunk.allStarts) {
-                        if (start.isValid) {
+                        if (start.pieces.isNotEmpty()) {
                             val startObj = JsonObject()
                             val structKey = structuresRegistry.getKey(struct)?.toString() ?: "unknown"
                             startObj.addProperty("id", structKey)
@@ -1401,7 +1233,7 @@ class ChunkDumpTests {
             val ref = server.registryAccess().lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(dimKey)
             val settings = ref.value()
             val noiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE)
-            val config = RandomState.create(noiseParams, seed, settings)
+            val config = RandomState.createForTesting(noiseParams, seed, settings)
             val structureSets = server.registryAccess().lookupOrThrow(Registries.STRUCTURE_SET)
             val generatorState = ChunkGeneratorStructureState.createForNormal(
                 config,
@@ -1454,7 +1286,7 @@ class ChunkDumpTests {
                     chunkGenerator.createReferences(worldGenLevel, structureManager, chunk)
                     chunk.persistedStatus = ChunkStatus.STRUCTURE_REFERENCES
 
-                    val validStarts = chunk.allStarts.values.filter { it.isValid }
+                    val validStarts = chunk.allStarts.values.filter { it.pieces.isNotEmpty() }
                     val validRefs = chunk.allReferences.filter { it.value.isNotEmpty() }
 
                     if (validStarts.isNotEmpty() || validRefs.isNotEmpty()) {

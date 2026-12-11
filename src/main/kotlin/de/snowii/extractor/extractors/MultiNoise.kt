@@ -124,7 +124,7 @@ class MultiNoise : Extractor.Extractor {
                 .getOrThrow(NoiseGeneratorSettings.OVERWORLD)
             val noiseParams = registryAccess.lookupOrThrow(Registries.NOISE)
 
-            val randomState = RandomState.create(noiseParams, seed, noiseSettings.value())
+            val randomState = RandomState.createForTesting(noiseParams, seed, noiseSettings.value())
             val sampler = randomState.createClimateSampler(
                 net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED
             )

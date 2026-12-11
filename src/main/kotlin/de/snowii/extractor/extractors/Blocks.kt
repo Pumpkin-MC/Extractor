@@ -5,10 +5,13 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 import de.snowii.extractor.Extractor
+import de.snowii.extractor.extractors.non_registry.BlockSetTypes
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.core.Holder
 import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.core.registries.Registries
+import net.minecraft.resources.ResourceKey
 import net.minecraft.server.MinecraftServer
 import net.minecraft.sounds.SoundEvent
 import net.minecraft.tags.BlockTags
@@ -23,15 +26,14 @@ import net.minecraft.world.level.block.DropExperienceBlock
 import net.minecraft.world.level.block.FenceGateBlock
 import net.minecraft.world.level.block.FireBlock
 import net.minecraft.world.level.block.SignBlock
-import net.minecraft.world.level.block.SoundType
 import net.minecraft.world.level.block.SupportType
 import net.minecraft.world.level.block.TrapDoorBlock
+import net.minecraft.world.level.block.sounds.BlockSoundSet
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.block.state.properties.BlockSetType
 import net.minecraft.world.level.block.state.properties.WoodType
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.shapes.CollisionContext
-import java.lang.reflect.Modifier
 import java.util.*
 
 class Blocks : Extractor.Extractor {
@@ -64,11 +66,6 @@ class Blocks : Extractor.Extractor {
 
     override fun fileName(): String = "blocks.json"
 
-    // Vanilla compares sound types by identity (`AbstractHorse.isWoodSoundType`), so keep the constant names.
-    private val soundTypeNames: Map<SoundType, String> = SoundType::class.java.fields
-        .filter { Modifier.isStatic(it.modifiers) && it.type == SoundType::class.java }
-        .associate { it.get(null) as SoundType to it.name }
-
     // Some block classes keep their BlockSetType or WoodType in a private field.
     private fun <T> readPrivateField(block: Block, declaringClass: Class<*>, name: String): T {
         val field = declaringClass.getDeclaredField(name)
@@ -80,18 +77,18 @@ class Blocks : Extractor.Extractor {
     // The type comes from the block constructor, not from the block name.
     private fun addBlockTypes(block: Block, blockJson: JsonObject) {
         when (block) {
-            is DoorBlock -> blockJson.addProperty("block_set_type", block.type().name())
+            is DoorBlock -> blockJson.addProperty("block_set_type", BlockSetTypes.nameOf(block.type()))
             is TrapDoorBlock -> blockJson.addProperty(
                 "block_set_type",
-                readPrivateField<BlockSetType>(block, TrapDoorBlock::class.java, "type").name()
+                BlockSetTypes.nameOf(readPrivateField<BlockSetType>(block, TrapDoorBlock::class.java, "type"))
             )
             is ButtonBlock -> blockJson.addProperty(
                 "block_set_type",
-                readPrivateField<BlockSetType>(block, ButtonBlock::class.java, "type").name()
+                BlockSetTypes.nameOf(readPrivateField<BlockSetType>(block, ButtonBlock::class.java, "type"))
             )
             is BasePressurePlateBlock -> blockJson.addProperty(
                 "block_set_type",
-                readPrivateField<BlockSetType>(block, BasePressurePlateBlock::class.java, "type").name()
+                BlockSetTypes.nameOf(readPrivateField<BlockSetType>(block, BasePressurePlateBlock::class.java, "type"))
             )
             is FenceGateBlock -> blockJson.addProperty(
                 "wood_type",
@@ -226,7 +223,7 @@ class Blocks : Extractor.Extractor {
         val topLevelJson = JsonObject()
         val blocksJson = JsonArray()
         val shapes: LinkedHashMap<AABB, Int> = LinkedHashMap()
-        val soundTypes: LinkedHashMap<SoundType, Int> = LinkedHashMap()
+        val soundTypes: LinkedHashMap<ResourceKey<BlockSoundSet>, Int> = LinkedHashMap()
         val flammableData = getFlammableData()
 
         for (block in BuiltInRegistries.BLOCK) {
@@ -350,7 +347,7 @@ class Blocks : Extractor.Extractor {
                 stateJson.addProperty("piston_behavior", state.pistonPushReaction.name)
                 stateJson.addProperty("hardness", state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO))
                 stateJson.addProperty("opacity", state.lightDampening)
-                stateJson.addProperty("sound_type", soundTypes.getOrPut(state.soundType) { soundTypes.size })
+                state.sounds.ifPresent { stateJson.addProperty("sound_type", soundTypes.getOrPut(it) { soundTypes.size }) }
 
                 if (block.defaultBlockState() == state) {
                     blockJson.addProperty("default_state_id", Block.getId(state))
@@ -424,16 +421,18 @@ class Blocks : Extractor.Extractor {
         }
 
         val soundTypesJson = JsonArray()
-        for (soundType in soundTypes.keys) {
+        val soundSets = server.registryAccess().lookupOrThrow(Registries.BLOCK_SOUND_SET)
+        for (key in soundTypes.keys) {
+            val soundType = soundSets.getValueOrThrow(key)
             val soundTypeJson = JsonObject()
-            soundTypeNames[soundType]?.let { soundTypeJson.addProperty("name", it) }
-            soundTypeJson.addProperty("volume", soundType.volume)
-            soundTypeJson.addProperty("pitch", soundType.pitch)
-            soundTypeJson.addProperty("break_sound", soundName(soundType.breakSound))
-            soundTypeJson.addProperty("step_sound", soundName(soundType.stepSound))
-            soundTypeJson.addProperty("place_sound", soundName(soundType.placeSound))
-            soundTypeJson.addProperty("hit_sound", soundName(soundType.hitSound))
-            soundTypeJson.addProperty("fall_sound", soundName(soundType.fallSound))
+            soundTypeJson.addProperty("name", key.identifier().toString())
+            soundTypeJson.addProperty("volume", soundType.volume())
+            soundTypeJson.addProperty("pitch", soundType.pitch())
+            soundType.breakSound().ifPresent { soundTypeJson.addProperty("break_sound", it.value().location().path) }
+            soundType.stepSound().ifPresent { soundTypeJson.addProperty("step_sound", it.value().location().path) }
+            soundType.placeSound().ifPresent { soundTypeJson.addProperty("place_sound", it.value().location().path) }
+            soundType.hitSound().ifPresent { soundTypeJson.addProperty("hit_sound", it.value().location().path) }
+            soundType.fallSound().ifPresent { soundTypeJson.addProperty("fall_sound", it.value().location().path) }
             soundTypesJson.add(soundTypeJson)
         }
 
