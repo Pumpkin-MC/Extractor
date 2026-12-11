@@ -120,7 +120,7 @@ class StructureStarts(
             }
 
             val starts = chunk.allStarts
-            val validStarts = starts.filter { (_, start) -> start.isValid }
+            val validStarts = starts.filter { (_, start) -> start.pieces.isNotEmpty() }
             val references = chunk.allReferences.filter { (_, set) -> !set.isEmpty() }
 
             if (validStarts.isEmpty() && references.isEmpty()) continue

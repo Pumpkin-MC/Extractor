@@ -8,7 +8,7 @@ import net.minecraft.core.registries.Registries
 import net.minecraft.server.MinecraftServer
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.Level
-import net.minecraft.world.level.biome.BiomeResolver
+import net.minecraft.world.level.biome.NoiseBiomeResolver
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings
 import net.minecraft.world.level.levelgen.RandomState
 import org.slf4j.LoggerFactory
@@ -62,7 +62,7 @@ class BiomeHashes : Extractor.Extractor {
             val chunkGenerator = level.chunkSource.generator
             val biomeSource = chunkGenerator.biomeSource
             val settings = noiseSettingsRegistry.getOrThrow(noiseSettingsKey).value()
-            val randomState = RandomState.create(noiseRegistry, SEED, settings)
+            val randomState = RandomState.createForTesting(noiseRegistry, SEED, settings)
             val resolver = biomeSource.createUncachedResolver(randomState)
 
             val dimJson = JsonObject()
@@ -89,7 +89,7 @@ class BiomeHashes : Extractor.Extractor {
     }
 
     private fun chunkBiomeHash(
-        resolver: BiomeResolver,
+        resolver: NoiseBiomeResolver,
         chunkX: Int,
         chunkZ: Int,
         minSectionY: Int,

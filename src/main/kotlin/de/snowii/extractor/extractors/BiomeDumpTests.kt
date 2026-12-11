@@ -12,13 +12,13 @@ import net.minecraft.world.level.LevelHeightAccessor
 import net.minecraft.world.level.biome.Climate
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists
+import net.minecraft.util.context.ContextMap
+import net.minecraft.world.level.chunk.PalettedContainerFactory
 import net.minecraft.world.level.chunk.ProtoChunk
 import net.minecraft.world.level.chunk.UpgradeData
 import net.minecraft.world.level.chunk.status.ChunkStatus
 import net.minecraft.world.level.levelgen.*
-import net.minecraft.world.level.levelgen.blending.Blender
 import net.minecraft.world.level.levelgen.densityfunction.DensityVolume
-import net.minecraft.world.level.levelgen.densityfunction.SamplerContext
 import java.lang.reflect.Constructor
 
 class BiomeDumpTests : Extractor.Extractor {
@@ -36,6 +36,17 @@ class BiomeDumpTests : Extractor.Extractor {
 
         fun createMultiNoiseSampler(config: RandomState, sampler: NoiseChunk): Climate.Sampler {
             return config.router().createClimateSampler(sampler.cachingSamplers())
+        }
+
+        fun createNoiseChunk(config: RandomState, settings: NoiseGeneratorSettings, chunk: ProtoChunk): NoiseChunk {
+            return NoiseChunk(
+                config,
+                DensityVolume(16, chunk.height, 16, chunk.pos.minBlockX, chunk.minY, chunk.pos.minBlockZ),
+                ContextMap.builder().set(Beardifier.CONTEXT_KEY, Beardifier.EMPTY).build(),
+                settings.noiseRouter().finalDensity(),
+                settings.aquifers().orElse(null),
+                createFluidLevelSampler(settings)
+            )
         }
 
         private fun RandomState.router(): NoiseRouter {
@@ -106,7 +117,7 @@ class BiomeDumpTests : Extractor.Extractor {
         val settings = ref.value()
 
         val noiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE)
-        val config = RandomState.create(noiseParams, seed, settings)
+        val config = RandomState.createForTesting(noiseParams, seed, settings)
 
         val chunkGenerator = server.overworld().chunkSource.generator
         val biomeSource = chunkGenerator.biomeSource
@@ -130,21 +141,11 @@ class BiomeDumpTests : Extractor.Extractor {
                     server
                 )
 
-                val testSampler =
-                    NoiseChunk(
-                        config,
-                        object : Beardifier(emptyList(), emptyList(), null) {
-                            override fun sampleValue(context: SamplerContext, x: Int, y: Int, z: Int): Float = 0.0f
-                        },
-                        settings,
-                        createFluidLevelSampler(settings),
-                        Blender.empty(),
-                        DensityVolume(16, chunk.height, 16, chunk.pos.minBlockX, chunk.minY, chunk.pos.minBlockZ)
-                    )
+                val testSampler = createNoiseChunk(config, settings, chunk)
                 val testNoiseSampler = createMultiNoiseSampler(config, testSampler)
 
                 // We don't have retro gen and we don't want structures
-                chunk.fillBiomesFromNoise(biomeSource.createResolver(testNoiseSampler))
+                chunk.fillNoiseBiomesFromNoise(PalettedContainerFactory.create(server.registryAccess()), biomeSource.createResolver(testNoiseSampler))
                 chunk.persistedStatus = ChunkStatus.BIOMES
 
                 val minBiomeY = QuartPos.fromBlock(chunk.minY)
@@ -156,7 +157,7 @@ class BiomeDumpTests : Extractor.Extractor {
                         for (biomeY in minBiomeY..maxBiomeY) {
                             val chunkData = JsonArray()
 
-                            val biome = chunk.getNoiseBiome(biomeX, biomeY, biomeZ)
+                            val biome = chunk.noiseBiomeChunk!!.getNoiseBiome(biomeX, biomeY, biomeZ)
                             val id = biomeRegistry.getId(biome.value())
 
                             chunkData.add(biomeX)
@@ -200,7 +201,7 @@ class BiomeDumpTests : Extractor.Extractor {
             val settings = ref.value()
 
             val noiseParams = registryAccess.lookupOrThrow(Registries.NOISE)
-            val config = RandomState.create(noiseParams, seed, settings)
+            val config = RandomState.createForTesting(noiseParams, seed, settings)
 
             val chunkGenerator = server.overworld().chunkSource.generator
             val levelHeightAccessor = LevelHeightAccessor.create(
@@ -215,17 +216,7 @@ class BiomeDumpTests : Extractor.Extractor {
                 server
             )
 
-            val testSampler =
-                NoiseChunk(
-                    config,
-                    object : Beardifier(emptyList(), emptyList(), null) {
-                        override fun sampleValue(context: SamplerContext, x: Int, y: Int, z: Int): Float = 0.0f
-                    },
-                    settings,
-                    createFluidLevelSampler(settings),
-                    Blender.empty(),
-                    DensityVolume(16, chunk.height, 16, chunk.pos.minBlockX, chunk.minY, chunk.pos.minBlockZ)
-                )
+            val testSampler = createNoiseChunk(config, settings, chunk)
 
             val noiseSampler = createMultiNoiseSampler(config, testSampler)
 
@@ -271,7 +262,7 @@ class BiomeDumpTests : Extractor.Extractor {
             val settings = ref.value()
 
             val noiseParams = server.registryAccess().lookupOrThrow(Registries.NOISE)
-            val config = RandomState.create(noiseParams, seed, settings)
+            val config = RandomState.createForTesting(noiseParams, seed, settings)
 
             val chunkGenerator = server.overworld().chunkSource.generator
             val biomeSource = chunkGenerator.biomeSource
@@ -295,20 +286,10 @@ class BiomeDumpTests : Extractor.Extractor {
                         server
                     )
 
-                    val testSampler =
-                        NoiseChunk(
-                            config,
-                            object : Beardifier(emptyList(), emptyList(), null) {
-                                override fun sampleValue(context: SamplerContext, x: Int, y: Int, z: Int): Float = 0.0f
-                            },
-                            settings,
-                            createFluidLevelSampler(settings),
-                            Blender.empty(),
-                            DensityVolume(16, chunk.height, 16, chunk.pos.minBlockX, chunk.minY, chunk.pos.minBlockZ)
-                        )
+                    val testSampler = createNoiseChunk(config, settings, chunk)
                     val testNoiseSampler = createMultiNoiseSampler(config, testSampler)
 
-                    chunk.fillBiomesFromNoise(biomeSource.createResolver(testNoiseSampler))
+                    chunk.fillNoiseBiomesFromNoise(PalettedContainerFactory.create(server.registryAccess()), biomeSource.createResolver(testNoiseSampler))
                     chunk.persistedStatus = ChunkStatus.BIOMES
 
                     val minBiomeY = QuartPos.fromBlock(chunk.minY)
@@ -320,7 +301,7 @@ class BiomeDumpTests : Extractor.Extractor {
                             for (biomeY in minBiomeY..maxBiomeY) {
                                 val chunkData = JsonArray()
 
-                                val biome = chunk.getNoiseBiome(biomeX, biomeY, biomeZ)
+                                val biome = chunk.noiseBiomeChunk!!.getNoiseBiome(biomeX, biomeY, biomeZ)
                                 val id = biomeRegistry.getId(biome.value())
 
                                 chunkData.add(biomeX)

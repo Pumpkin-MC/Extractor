@@ -172,7 +172,7 @@ class ChunkStageParityDump(
             chunkObj.addProperty("dimension", dimension)
 
             val stagesObj = JsonObject()
-            for (stage in listOf("minecraft:noise", "minecraft:surface", "minecraft:carvers", "minecraft:features")) {
+            for (stage in listOf("minecraft:terrain", "minecraft:features")) {
                 val entry = allData[Pair(key, stage)]
                 if (entry != null) {
                     val stageEntryObj = JsonObject()

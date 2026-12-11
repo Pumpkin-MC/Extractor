@@ -313,7 +313,7 @@ class Entities : Extractor.Extractor {
             .getDeclaredMethod("getDashReadySound")
             .apply { isAccessible = true }
         private val getSaddleSoundMethod = Camel::class.java
-            .getDeclaredMethod("getSaddleSound")
+            .getDeclaredMethod("getSaddleEquipSound")
             .apply { isAccessible = true }
         private val getSwimSoundMethod = Entity::class.java
             .getDeclaredMethod("getSwimSound")
