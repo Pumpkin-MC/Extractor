@@ -57,6 +57,7 @@ class Extractor {
             Fluids(),
             Properties(),
             FlowerPotTransformation(),
+            InfestedBlocks(),
             SuspiciousEffects(),
             CommandRegistries(),
             PoiTypes(),
