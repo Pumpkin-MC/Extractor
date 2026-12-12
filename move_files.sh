@@ -51,6 +51,7 @@ declare -a FILES=(
   "screens.json"
   "gen_features.json"
   "blocks.json"
+  "infested_blocks.json"
   "recipes.json"
   "chunk_status.json"
   "chunk_gen_settings.json"

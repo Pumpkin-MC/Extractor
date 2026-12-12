@@ -34,6 +34,7 @@ Extractor starts the vanilla server jar with Mixins applied and extracts Minecra
 - [x] Data Components
 - [x] Properties
 - [x] Flower Pot Transformations
+- [x] Infested block hosts
 - [x] Villager Data
 - [x] Stats
 - [x] Map Colors
