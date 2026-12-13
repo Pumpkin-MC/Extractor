@@ -33,6 +33,7 @@ class Extractor {
             Particles(),
             ParticleOptions(),
             EntityAttributes(),
+            EnvironmentAttributes(),
             ChunkStatus(),
             EntityStatuses(),
             SoundCategory(),

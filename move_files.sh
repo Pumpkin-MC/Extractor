@@ -41,6 +41,7 @@ declare -a FILES=(
   "entities.json"
   "scoreboard_display_slot.json"
   "attributes.json"
+  "environment_attributes.json"
   "placed_feature.json"
   "spawn_egg.json"
   "particles.json"
