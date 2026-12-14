@@ -229,6 +229,8 @@ class Blocks : Extractor.Extractor {
         for (block in BuiltInRegistries.BLOCK) {
             val blockJson = JsonObject()
             val blockId = BuiltInRegistries.BLOCK.getKey(block)
+            val defaultState = block.defaultBlockState()
+            val hardness = defaultState.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)
 
             blockJson.addProperty("id", BuiltInRegistries.BLOCK.getId(block))
             blockJson.addProperty("name", blockId.path)
@@ -238,7 +240,7 @@ class Blocks : Extractor.Extractor {
             blockJson.addProperty("jump_velocity_multiplier", block.jumpFactor)
             blockJson.addProperty("bounce_restitution", block.bounceRestitution)
             blockJson.addProperty("fall_distance_reduction", block.fallDistanceReduction)
-            blockJson.addProperty("hardness", block.defaultBlockState().getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO))
+            blockJson.addProperty("hardness", hardness)
             blockJson.addProperty("blast_resistance", block.explosionResistance)
             blockJson.addProperty("map_color", block.defaultMapColor().id)
             blockJson.addProperty("item_id", BuiltInRegistries.ITEM.getId(block.asItem()))
@@ -292,28 +294,50 @@ class Blocks : Extractor.Extractor {
                 propsJson.add(prop.hashCode())
             }
             blockJson.add("properties", propsJson)
+            blockJson.addProperty("default_state_id", Block.getId(defaultState))
+
+            val blockFlags = blockFlagsOf(defaultState)
+            val instrument = defaultState.instrument().serializedName
+            val pistonBehavior = defaultState.pistonPushReaction.name
+            val blockSoundType = defaultState.sounds
+                .map { soundTypes.getOrPut(it) { soundTypes.size } }
+                .orElse(null)
+            val blockEntityType = blockEntityTypeOf(defaultState)
+
+            blockJson.addProperty("block_flags", blockFlags and 0xFFFF)
+            blockJson.addProperty("instrument", instrument)
+            blockJson.addProperty("piston_behavior", pistonBehavior)
+            if (blockSoundType != null) {
+                blockJson.addProperty("sound_type", blockSoundType)
+            }
+            if (blockEntityType != null) {
+                blockJson.addProperty("block_entity_type", blockEntityType)
+            }
 
             val statesJson = JsonArray()
             for (state in block.stateDefinition.getPossibleStates()) {
+                check(blockFlagsOf(state) == blockFlags) { "block_flags varies across states of $blockId" }
+                check(state.instrument().serializedName == instrument) { "instrument varies across states of $blockId" }
+                check(state.pistonPushReaction.name == pistonBehavior) { "piston_behavior varies across states of $blockId" }
+                check(state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) == hardness) {
+                    "hardness varies across states of $blockId"
+                }
+                check(blockEntityTypeOf(state) == blockEntityType) {
+                    "block_entity_type varies across states of $blockId"
+                }
+
                 val stateJson = JsonObject()
                 var stateFlags = 0
                 var sideFlags = 0
                 var faceOcclusionFlags = 0
 
-                if (state.isAir) stateFlags = stateFlags or AIR
-                if (state.ignitedByLava()) stateFlags = stateFlags or BURNABLE
-                if (state.requiresCorrectToolForDrops()) stateFlags = stateFlags or TOOL_REQUIRED
                 // ?, not sure if this is right
                 if (state.propagatesSkylightDown()) stateFlags = stateFlags or SIDED_TRANSPARENCY
-                if (state.canBeReplaced()) stateFlags = stateFlags or REPLACEABLE
                 if (!state.fluidState.isEmpty) stateFlags = stateFlags or IS_LIQUID
-                if (state.isSolid) stateFlags = stateFlags or IS_SOLID
                 if (state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) stateFlags = stateFlags or IS_FULL_CUBE
                 if (state.isRedstoneConductor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) stateFlags = stateFlags or IS_SOLID_BLOCK
                 if (state.isRandomlyTicking) stateFlags = stateFlags or HAS_RANDOM_TICKS
                 if (state.isSolidRender) stateFlags = stateFlags or IS_SOLID_RENDER
-                if (state.canOcclude()) stateFlags = stateFlags or CAN_OCCLUDE
-                if (state.hasAnalogOutputSignal()) stateFlags = stateFlags or HAS_ANALOG_OUTPUT_SIGNAL
                 if (state.useShapeForLightOcclusion()) stateFlags = stateFlags or USE_SHAPE_FOR_LIGHT_OCCLUSION
 
                 Direction.entries.forEach { dir ->
@@ -342,15 +366,17 @@ class Blocks : Extractor.Extractor {
                 stateJson.addProperty("state_flags", stateFlags and 0xFFFF)
                 stateJson.addProperty("side_flags", sideFlags and 0xFF)
                 stateJson.addProperty("face_occlusion_flags", faceOcclusionFlags)
-                stateJson.addProperty("instrument", state.instrument().serializedName)
                 stateJson.addProperty("luminance", state.lightEmission)
-                stateJson.addProperty("piston_behavior", state.pistonPushReaction.name)
-                stateJson.addProperty("hardness", state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO))
                 stateJson.addProperty("opacity", state.lightDampening)
-                state.sounds.ifPresent { stateJson.addProperty("sound_type", soundTypes.getOrPut(it) { soundTypes.size }) }
 
-                if (block.defaultBlockState() == state) {
-                    blockJson.addProperty("default_state_id", Block.getId(state))
+                val stateSoundType = state.sounds
+                    .map { soundTypes.getOrPut(it) { soundTypes.size } }
+                    .orElse(null)
+                check(!(stateSoundType == null && blockSoundType != null)) {
+                    "state of $blockId has no sound_type while default state has $blockSoundType"
+                }
+                if (stateSoundType != null && stateSoundType != blockSoundType) {
+                    stateJson.addProperty("sound_type", stateSoundType)
                 }
 
                 val collisionShapes = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).toAabbs()
@@ -395,12 +421,6 @@ class Blocks : Extractor.Extractor {
                 }
                 stateJson.add("visual_shapes", visualIdxs)
 
-                for (beType in BuiltInRegistries.BLOCK_ENTITY_TYPE) {
-                    if (beType.isValid(state)) {
-                        stateJson.addProperty("block_entity_type", BuiltInRegistries.BLOCK_ENTITY_TYPE.getId(beType))
-                    }
-                }
-
                 statesJson.add(stateJson)
             }
             blockJson.add("states", statesJson)
@@ -442,6 +462,27 @@ class Blocks : Extractor.Extractor {
         topLevelJson.add("blocks", blocksJson)
 
         return topLevelJson
+    }
+
+    private fun blockFlagsOf(state: BlockState): Int {
+        var flags = 0
+        if (state.isAir) flags = flags or AIR
+        if (state.ignitedByLava()) flags = flags or BURNABLE
+        if (state.requiresCorrectToolForDrops()) flags = flags or TOOL_REQUIRED
+        if (state.canBeReplaced()) flags = flags or REPLACEABLE
+        if (state.isSolid) flags = flags or IS_SOLID
+        if (state.canOcclude()) flags = flags or CAN_OCCLUDE
+        if (state.hasAnalogOutputSignal()) flags = flags or HAS_ANALOG_OUTPUT_SIGNAL
+        return flags
+    }
+
+    private fun blockEntityTypeOf(state: BlockState): Int? {
+        for (beType in BuiltInRegistries.BLOCK_ENTITY_TYPE) {
+            if (beType.isValid(state)) {
+                return BuiltInRegistries.BLOCK_ENTITY_TYPE.getId(beType)
+            }
+        }
+        return null
     }
 
     private fun soundName(sound: SoundEvent): String =
