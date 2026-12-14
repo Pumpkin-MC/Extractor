@@ -190,3 +190,8 @@ tasks.register<JavaExec>("extract") {
     javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
     jvmArgs("-Xmx4G")
 }
+
+// IntelliJ sync doesn't run tasks, so generate the Minecraft jars during sync if they're missing
+if (System.getProperty("idea.sync.active") == "true" && !mcDir.get().file("server-widened.jar").asFile.exists()) {
+    prepareMinecraft.get().let { task -> task.actions.forEach { it.execute(task) } }
+}
