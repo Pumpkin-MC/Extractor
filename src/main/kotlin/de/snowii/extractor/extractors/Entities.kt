@@ -172,6 +172,9 @@ class Entities : Extractor.Extractor {
             val attachments = entityType.dimensions.attachments()
             entityJson.add("passenger_attachments", attachmentPoints(attachments, EntityAttachment.PASSENGER))
             entityJson.add("vehicle_attachment", point(attachments.get(EntityAttachment.VEHICLE, 0, 0.0f)))
+            if (entityType == EntityTypes.WARDEN) {
+                entityJson.add("warden_chest_attachment", point(attachments.get(EntityAttachment.WARDEN_CHEST, 0, 0.0f)))
+            }
 
             val spawnRestriction = JsonObject()
             val data = SpawnPlacements.getPlacementType(entityType)
