@@ -5,11 +5,13 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.mojang.serialization.JsonOps
 import de.snowii.extractor.Extractor
+import net.minecraft.core.particles.ParticleTypes
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.registries.Registries
 import net.minecraft.server.MinecraftServer
 import net.minecraft.sounds.SoundEvent
 import net.minecraft.world.effect.MobEffect
+import net.minecraft.world.effect.MobEffectInstance
 import net.minecraft.world.entity.ai.attributes.AttributeModifier
 import java.util.*
 
@@ -17,6 +19,8 @@ class Effect : Extractor.Extractor {
     override fun fileName(): String {
         return "effect.json"
     }
+
+    override fun prettyPrint(): Boolean = true
 
     override fun extract(server: MinecraftServer): JsonElement {
         val json = JsonObject()
@@ -39,6 +43,14 @@ class Effect : Extractor.Extractor {
             }
 
             itemJson.addProperty("translation_key", effect.descriptionId)
+
+            // Only effects with their own particle; the rest use a tinted entity_effect.
+            val particle = effect.createParticleOptions(
+                MobEffectInstance(BuiltInRegistries.MOB_EFFECT.wrapAsHolder(effect))
+            ).type
+            if (particle != ParticleTypes.ENTITY_EFFECT) {
+                itemJson.addProperty("particle", BuiltInRegistries.PARTICLE_TYPE.getKey(particle).toString())
+            }
 
             val soundField = MobEffect::class.java.getDeclaredField("soundOnAdded")
             soundField.isAccessible = true

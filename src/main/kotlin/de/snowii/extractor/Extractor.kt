@@ -220,6 +220,7 @@ class Extractor {
         }
 
         val gson = GsonBuilder().disableHtmlEscaping().create()
+        val prettyGson = GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create()
         val timeInMillis = measureTimeMillis {
             val testsDirectory = Files.createDirectories(outputDirectory.resolve("tests"))
 
@@ -229,7 +230,7 @@ class Extractor {
                     val out = if (ext.isTest()) testsDirectory.resolve(filename) else outputDirectory.resolve(filename)
 
                     val fileWriter = FileWriter(out.toFile(), StandardCharsets.UTF_8)
-                    gson.toJson(ext.extract(server), fileWriter)
+                    (if (ext.prettyPrint()) prettyGson else gson).toJson(ext.extract(server), fileWriter)
                     fileWriter.close()
                     logger.info("Wrote " + out.toAbsolutePath())
                 } catch (e: java.lang.Exception) {
@@ -249,5 +250,8 @@ class Extractor {
 
         // Mark extractors that are test/dump outputs so they can be exported into a separate folder
         fun isTest(): Boolean = false
+
+        // Write the output on multiple lines, for files that are read and diffed by hand
+        fun prettyPrint(): Boolean = false
     }
 }
