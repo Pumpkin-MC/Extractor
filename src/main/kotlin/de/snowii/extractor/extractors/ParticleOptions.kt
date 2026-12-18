@@ -5,9 +5,13 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.mojang.serialization.JsonOps
 import de.snowii.extractor.Extractor
+import io.netty.buffer.ByteBuf
+import io.netty.buffer.Unpooled
+import net.minecraft.core.particles.ParticleOptions as MinecraftParticleOptions
+import net.minecraft.core.particles.ParticleType
 import net.minecraft.core.particles.ParticleTypes
 import net.minecraft.core.registries.BuiltInRegistries
-import io.netty.buffer.ByteBuf
+import net.minecraft.network.RegistryFriendlyByteBuf
 import net.minecraft.network.codec.ByteBufCodecs
 import net.minecraft.network.codec.StreamCodec
 import net.minecraft.server.MinecraftServer
@@ -59,10 +63,30 @@ class ParticleOptions : Extractor.Extractor {
             if (particle === ParticleTypes.TRAIL) {
                 particleJson.add("block_colors", trailColors())
             }
+            if (fieldTypes.isNotEmpty()) {
+                defaultOptions(particle, server)?.let { particleJson.add("default_options", it) }
+            }
             particlesJson.add(particleJson)
         }
 
         return particlesJson
+    }
+
+    private fun <T : MinecraftParticleOptions> defaultOptions(
+        particle: ParticleType<T>,
+        server: MinecraftServer,
+    ): JsonArray? {
+        val options = particle.codec().codec().parse(JsonOps.INSTANCE, JsonObject()).result().orElse(null)
+            ?: return null
+        val buffer = RegistryFriendlyByteBuf(Unpooled.buffer(), server.registryAccess())
+        try {
+            particle.streamCodec().encode(buffer, options)
+            return JsonArray().apply {
+                while (buffer.isReadable) add(buffer.readUnsignedByte().toInt())
+            }
+        } finally {
+            buffer.release()
+        }
     }
 
     private fun trailColors(): JsonObject {
